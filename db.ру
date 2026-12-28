@@ -1,0 +1,36 @@
+import aiosqlite
+
+DB_PATH = "bot.db"
+
+
+async def init_db():
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                username TEXT,
+                street TEXT,
+                house TEXT,
+                floor TEXT,
+                apartment TEXT,
+                service TEXT,
+                status TEXT DEFAULT 'new',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await db.commit()
+
+
+async def save_order(user_id: int, username: str,
+                     street: str, house: str, floor: str,
+                     apartment: str, service: str) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            """INSERT INTO orders
+               (user_id, username, street, house, floor, apartment, service)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, username, street, house, floor, apartment, service),
+        )
+        await db.commit()
+        return cur.lastrowid
