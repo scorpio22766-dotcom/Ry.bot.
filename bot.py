@@ -4,6 +4,8 @@ import os
 import sqlite3
 
 from aiogram import Bot, Dispatcher, F
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -14,7 +16,6 @@ from aiogram.types import (
     InlineKeyboardButton,
     ReplyKeyboardRemove,
 )
-from aiogram.enums import ParseMode
 from aiohttp import web
 
 # --- Переменные окружения ---
@@ -25,7 +26,11 @@ if not BOT_TOKEN:
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 
 logging.basicConfig(level=logging.INFO)
-bot = Bot(token=BOT_TOKEN, parse_mode=ParseMode.HTML)
+
+bot = Bot(
+    token=BOT_TOKEN,
+    default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+)
 dp = Dispatcher()
 
 # ---------- Адреса ----------
@@ -41,6 +46,7 @@ ADDRESSES = {
     "Лиговский проспект": ["дом 30", "дом 32", "дом 34"],
     "ул. Мира": ["дом 7", "дом 14", "дом 21"],
 }
+
 FLOORS = [str(i) for i in range(1, 17)]
 
 SERVICES = [
@@ -60,9 +66,13 @@ def init_db():
     conn.execute("""
         CREATE TABLE IF NOT EXISTS orders (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER, username TEXT,
-            street TEXT, house TEXT, floor TEXT,
-            apartment TEXT, service TEXT,
+            user_id INTEGER,
+            username TEXT,
+            street TEXT,
+            house TEXT,
+            floor TEXT,
+            apartment TEXT,
+            service TEXT,
             status TEXT DEFAULT 'new',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
@@ -73,7 +83,8 @@ def init_db():
 def save_order(user_id, username, street, house, floor, apartment, service):
     conn = sqlite3.connect(DB)
     cur = conn.execute(
-        """INSERT INTO orders (user_id, username, street, house, floor, apartment, service)
+        """INSERT INTO orders
+           (user_id, username, street, house, floor, apartment, service)
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (user_id, username, street, house, floor, apartment, service),
     )
@@ -89,7 +100,7 @@ def streets_kb():
     for i in range(0, len(streets), 2):
         rows.append([
             InlineKeyboardButton(text=s, callback_data=f"street:{s}")
-            for s in streets[i:i+2]
+            for s in streets[i:i + 2]
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -99,7 +110,7 @@ def houses_kb(street):
     for i in range(0, len(houses), 2):
         rows.append([
             InlineKeyboardButton(text=h, callback_data=f"house:{h}")
-            for h in houses[i:i+2]
+            for h in houses[i:i + 2]
         ])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back:street")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -109,7 +120,7 @@ def floors_kb():
     for i in range(0, len(FLOORS), 4):
         rows.append([
             InlineKeyboardButton(text=f, callback_data=f"floor:{f}")
-            for f in FLOORS[i:i+4]
+            for f in FLOORS[i:i + 4]
         ])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back:house")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -228,9 +239,13 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext):
     if action == "yes":
         data = await state.get_data()
         oid = save_order(
-            cb.from_user.id, cb.from_user.username or "",
-            data["street"], data["house"], data["floor"],
-            data["apartment"], data["service"],
+            cb.from_user.id,
+            cb.from_user.username or "",
+            data["street"],
+            data["house"],
+            data["floor"],
+            data["apartment"],
+            data["service"],
         )
         await cb.answer("Заявка принята ✅")
         await cb.message.edit_text(
@@ -286,7 +301,10 @@ async def back_house(cb: CallbackQuery, state: FSMContext):
 @dp.message(Command("cancel"))
 async def cmd_cancel(message: Message, state: FSMContext):
     await state.clear()
-    await message.answer("❌ Отменено. /start — заново.", reply_markup=ReplyKeyboardRemove())
+    await message.answer(
+        "❌ Отменено. /start — заново.",
+        reply_markup=ReplyKeyboardRemove(),
+    )
 
 # ---------- Веб-сервер ----------
 async def health(request):
