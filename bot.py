@@ -3,6 +3,7 @@ import logging
 import os
 import sqlite3
 
+import aiohttp
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -319,10 +320,23 @@ async def start_web():
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
 
+# ---------- Self-ping (чтобы Render не засыпал) ----------
+async def self_ping():
+    url = os.getenv("RENDER_EXTERNAL_URL") or "https://ry-bot-3.onrender.com"
+    while True:
+        await asyncio.sleep(600)  # каждые 10 минут
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url, timeout=10) as resp:
+                    logging.info(f"Self-ping {url} -> {resp.status}")
+        except Exception as e:
+            logging.warning(f"Self-ping failed: {e}")
+
 # ---------- Запуск ----------
 async def main():
     init_db()
     asyncio.create_task(start_web())
+    asyncio.create_task(self_ping())
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
