@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import sqlite3
+import re
 
 import aiohttp
 from aiogram import Bot, Dispatcher, F
@@ -69,11 +70,14 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
             username TEXT,
+            name TEXT,
+            phone TEXT,
             street TEXT,
             house TEXT,
             floor TEXT,
             apartment TEXT,
             service TEXT,
+            comment TEXT,
             status TEXT DEFAULT 'new',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
@@ -81,13 +85,13 @@ def init_db():
     conn.commit()
     conn.close()
 
-def save_order(user_id, username, street, house, floor, apartment, service):
+def save_order(user_id, username, name, phone, street, house, floor, apartment, service, comment):
     conn = sqlite3.connect(DB)
     cur = conn.execute(
         """INSERT INTO orders
-           (user_id, username, street, house, floor, apartment, service)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (user_id, username, street, house, floor, apartment, service),
+           (user_id, username, name, phone, street, house, floor, apartment, service, comment)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (user_id, username, name, phone, street, house, floor, apartment, service, comment),
     )
     conn.commit()
     order_id = cur.lastrowid
@@ -145,6 +149,9 @@ class OrderForm(StatesGroup):
     floor = State()
     apartment = State()
     service = State()
+    name = State()
+    phone = State()
+    comment = State()
     confirm = State()
 
 # ---------- /start ----------
@@ -223,11 +230,74 @@ async def on_service(cb: CallbackQuery, state: FSMContext):
     await state.update_data(service=service)
     await cb.answer("Услуга выбрана ✅")
     await cb.message.edit_text(
+        f"🛠 Услуга: <b>{service}</b>\n\n"
+        "✍️ Напишите ваше <b>имя</b>:"
+    )
+    await state.set_state(OrderForm.name)
+
+# ---------- Имя ----------
+@dp.message(OrderForm.name, F.text)
+async def on_name(message: Message, state: FSMContext):
+    name = message.text.strip()
+    if len(name) < 2:
+        await message.answer("🤔 Напишите имя (минимум 2 буквы):")
+        return
+    await state.update_data(name=name)
+    await message.answer(
+        f"👤 Имя: <b>{name}</b>\n\n"
+        "📞 Напишите ваш <b>номер телефона</b>:\n"
+        "<i>например: +7 999 123-45-67</i>"
+    )
+    await state.set_state(OrderForm.phone)
+
+# ---------- Телефон ----------
+@dp.message(OrderForm.phone, F.text)
+async def on_phone(message: Message, state: FSMContext):
+    phone = message.text.strip()
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) < 10:
+        await message.answer("🤔 Введите корректный номер телефона:")
+        return
+    await state.update_data(phone=phone)
+    await message.answer(
+        f"📞 Телефон: <b>{phone}</b>\n\n"
+        "💬 Напишите комментарий (что случилось) или нажмите /skip, чтобы пропустить:"
+    )
+    await state.set_state(OrderForm.comment)
+
+# ---------- Комментарий ----------
+@dp.message(OrderForm.comment, F.text)
+async def on_comment(message: Message, state: FSMContext):
+    comment = message.text.strip()
+    data = await state.get_data()
+    await state.update_data(comment=comment)
+    await message.answer(
         "📋 <b>Проверьте заявку:</b>\n\n"
         f"🏠 {data['street']}, {data['house']}\n"
         f"📐 Этаж: {data['floor']}\n"
         f"🚪 Квартира: {data['apartment']}\n"
-        f"🛠 Услуга: {service}\n\n"
+        f"🛠 Услуга: {data['service']}\n"
+        f"👤 Имя: {data['name']}\n"
+        f"📞 Телефон: {data['phone']}\n"
+        f"💬 Комментарий: {comment}\n\n"
+        "Всё верно?",
+        reply_markup=confirm_kb(),
+    )
+    await state.set_state(OrderForm.confirm)
+
+@dp.message(OrderForm.comment, Command("skip"))
+async def on_skip_comment(message: Message, state: FSMContext):
+    data = await state.get_data()
+    await state.update_data(comment="—")
+    await message.answer(
+        "📋 <b>Проверьте заявку:</b>\n\n"
+        f"🏠 {data['street']}, {data['house']}\n"
+        f"📐 Этаж: {data['floor']}\n"
+        f"🚪 Квартира: {data['apartment']}\n"
+        f"🛠 Услуга: {data['service']}\n"
+        f"👤 Имя: {data['name']}\n"
+        f"📞 Телефон: {data['phone']}\n"
+        f"💬 Комментарий: —\n\n"
         "Всё верно?",
         reply_markup=confirm_kb(),
     )
@@ -242,11 +312,14 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext):
         oid = save_order(
             cb.from_user.id,
             cb.from_user.username or "",
+            data["name"],
+            data["phone"],
             data["street"],
             data["house"],
             data["floor"],
             data["apartment"],
             data["service"],
+            data.get("comment", "—"),
         )
         await cb.answer("Заявка принята ✅")
         await cb.message.edit_text(
@@ -254,18 +327,23 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext):
             f"🏠 {data['street']}, {data['house']}\n"
             f"📐 Этаж: {data['floor']}\n"
             f"🚪 Квартира: {data['apartment']}\n"
-            f"🛠 Услуга: {data['service']}\n\n"
+            f"🛠 Услуга: {data['service']}\n"
+            f"👤 Имя: {data['name']}\n"
+            f"📞 Телефон: {data['phone']}\n"
+            f"💬 Комментарий: {data.get('comment', '—')}\n\n"
             "Мастер свяжется с вами 🚀"
         )
         if ADMIN_ID:
             try:
                 await bot.send_message(
                     ADMIN_ID,
-                    f"🔔 <b>Новая заявка №{oid}</b>\n"
-                    f"👤 {cb.from_user.full_name} (@{cb.from_user.username or '—'})\n"
+                    f"🔔 <b>Новая заявка №{oid}</b>\n\n"
+                    f"👤 {data['name']} (@{cb.from_user.username or '—'})\n"
+                    f"📞 {data['phone']}\n"
                     f"🏠 {data['street']}, {data['house']}, "
                     f"эт. {data['floor']}, кв. {data['apartment']}\n"
-                    f"🛠 {data['service']}",
+                    f"🛠 {data['service']}\n"
+                    f"💬 {data.get('comment', '—')}",
                 )
             except Exception as e:
                 logging.warning(f"Не удалось уведомить админа: {e}")
@@ -320,11 +398,11 @@ async def start_web():
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
 
-# ---------- Self-ping (чтобы Render не засыпал) ----------
+# ---------- Self-ping ----------
 async def self_ping():
     url = os.getenv("RENDER_EXTERNAL_URL") or "https://ry-bot-3.onrender.com"
     while True:
-        await asyncio.sleep(600)  # каждые 10 минут
+        await asyncio.sleep(600)
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.get(url, timeout=10) as resp:
